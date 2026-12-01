@@ -149,8 +149,14 @@
     const params = { start: iso(hoursAgo(range * 24)), end: iso(nextHour()) };
     const total = await api('/api/v0/stats/total', params);
     const hits = await allHits(params);
-    const refs = await optional('/api/v0/stats/toprefs', { ...params, limit: 15 });
-    const locs = await optional('/api/v0/stats/locations', { ...params, limit: 15 });
+    // csak a valódi oldalmegtekintések (az események, azaz kattintások nélkül)
+    const pageHits = hits.filter((h) => !h.event);
+    const ids = pageHits.map((h) => h.path_id);
+    const onlyPages = ids.length > 0 && ids.length <= 150; // ennél több oldal már nem fér a kérés címébe
+    const extra = onlyPages ? { include_paths: ids } : {};
+    const refs = await optional('/api/v0/stats/toprefs', { ...params, limit: 15, ...extra });
+    const locs = await optional('/api/v0/stats/locations', { ...params, limit: 15, ...extra });
+    $('#refNote').textContent = $('#locNote').textContent = onlyPages || !hits.length ? '' : '(a kattintásokkal együtt)';
 
     // események szétválogatása
     const games = new Map(); const tr = []; const pages = [];
@@ -168,7 +174,7 @@
       }
     }
     gameRows = [...games.values()].map((g) => ({ ...g, conv: (g.open + g.page) ? Math.round(((g.steam + g.web) / (g.open + g.page)) * 100) : 0 }));
-    const visits = total.total || 0;
+    const visits = Math.max(0, (total.total || 0) - (total.total_events || 0)); // a total az eseményeket is tartalmazza
     const kpi = (v, l, jump) => `<div class="kpi${jump ? ' click' : ''}"${jump ? ` data-jump="${jump}" title="Kattints a részletekért"` : ''}><div class="v">${v}</div><div class="l">${l}${jump ? ' ↓' : ''}</div></div>`;
     $('#kpis').innerHTML =
       kpi(fmt(visits), 'Oldalmegtekintés (látogató × oldal)') +
@@ -193,7 +199,9 @@
     $('#updated').textContent = auth.code === 'demo' ? '⚠ BEMUTATÓ MÓD – kitalált adatok, csak a felület kipróbálásához' : 'Frissítve: ' + new Date().toLocaleString('hu');
 
     // napi grafikon
-    const days = (total.stats || []).map((s) => [s.day, s.daily || 0]);
+    const perDay = new Map((total.stats || []).map((s) => [s.day, 0]));
+    for (const h of pageHits) for (const s of h.stats || []) perDay.set(s.day, (perDay.get(s.day) || 0) + (s.daily || 0));
+    const days = auth.code === 'demo' ? (total.stats || []).map((s) => [s.day, s.daily || 0]) : [...perDay].sort((a, b) => a[0].localeCompare(b[0]));
     const max = Math.max(1, ...days.map((d) => d[1]));
     $('#chart').innerHTML = days.map(([d, v]) => `<div style="height:${Math.max(1, (v / max) * 100)}%" data-t="${esc(d)}: ${fmt(v)}"></div>`).join('');
     $('#chartNote').textContent = days.length ? '' : 'Ebben az időszakban még nincs adat.';
